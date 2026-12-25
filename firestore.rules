@@ -1,0 +1,356 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isVerifiedAdminEmail() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'lukman511@guru.sma.belajar.id';
+    }
+
+    function isAdmin() {
+      return isVerifiedAdminEmail()
+        || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function userRole() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        : 'SISWA';
+    }
+
+    function isStaff() {
+      return isAdmin() || (isSignedIn() && userRole() in ['ADMIN', 'KEPALA_SEKOLAH', 'GURU', 'OPERATOR_PPDB']);
+    }
+
+    function isValidStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // Startup connection check (read-only)
+    match /test/connection {
+      allow get: if true;
+      allow write: if false;
+    }
+
+    // Admin role marker collection (only verified admin can manage)
+    match /admins/{uid} {
+      allow get: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin() && isValidId(uid);
+    }
+
+    // User profiles (PII protected: owner or admin/staff)
+    match /users/{uid} {
+      function isValidUser(data) {
+        return data.uid is string && data.uid == request.auth.uid
+          && isValidStr(data.nama, 1, 120)
+          && isValidStr(data.email, 3, 160)
+          && data.role in ['ADMIN', 'KEPALA_SEKOLAH', 'GURU', 'SISWA', 'ORANG_TUA', 'OPERATOR_PPDB'];
+      }
+      allow get: if isSignedIn() && (request.auth.uid == uid || isAdmin() || userRole() in ['ADMIN', 'KEPALA_SEKOLAH']);
+      allow list: if isAdmin() || userRole() in ['ADMIN', 'KEPALA_SEKOLAH'];
+      allow create: if isSignedIn() && isValidId(uid) && request.auth.uid == uid && isValidUser(incoming())
+        && (incoming().role in ['SISWA', 'ORANG_TUA'] || isVerifiedAdminEmail());
+      allow update: if isSignedIn() && isValidId(uid) && (
+        isAdmin() || (
+          request.auth.uid == uid
+          && incoming().uid == existing().uid
+          && incoming().role == existing().role
+          && isValidStr(incoming().nama, 1, 120)
+        )
+      );
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // Public-read CMS content (News, Achievements, Gallery, Library, Extracurriculars)
+    match /news/{newsId} {
+      allow read: if true;
+      allow create: if isStaff() && isValidId(newsId) && isValidStr(incoming().judul, 3, 180) && incoming().ownerId == request.auth.uid;
+      allow update: if isStaff() && isValidId(newsId) && isValidStr(incoming().judul, 3, 180);
+      allow delete: if isStaff() && isValidId(newsId);
+    }
+
+    match /achievements/{achievementId} {
+      allow read: if true;
+      allow create: if isStaff() && isValidId(achievementId) && isValidStr(incoming().judul, 2, 160) && incoming().ownerId == request.auth.uid;
+      allow update: if isStaff() && isValidId(achievementId) && isValidStr(incoming().judul, 2, 160);
+      allow delete: if isStaff() && isValidId(achievementId);
+    }
+
+    match /gallery/{galleryId} {
+      allow read: if true;
+      allow create: if isStaff() && isValidId(galleryId) && isValidStr(incoming().judul, 2, 120) && incoming().ownerId == request.auth.uid;
+      allow update: if isStaff() && isValidId(galleryId) && isValidStr(incoming().judul, 2, 120);
+      allow delete: if isStaff() && isValidId(galleryId);
+    }
+
+    match /library/{bookId} {
+      allow read: if true;
+      allow create: if isStaff() && isValidId(bookId) && isValidStr(incoming().judul, 2, 160) && incoming().ownerId == request.auth.uid;
+      allow update: if isStaff() && isValidId(bookId) && isValidStr(incoming().judul, 2, 160);
+      allow delete: if isStaff() && isValidId(bookId);
+    }
+
+    match /extracurriculars/{ekskulId} {
+      allow read: if true;
+      allow create: if isStaff() && isValidId(ekskulId) && isValidStr(incoming().nama, 2, 100) && incoming().ownerId == request.auth.uid;
+      allow update: if isStaff() && isValidId(ekskulId) && isValidStr(incoming().nama, 2, 100);
+      allow delete: if isStaff() && isValidId(ekskulId);
+    }
+
+    // Master Data (Data Induk)
+    match /students/{studentId} {
+      allow get: if isSignedIn() && isValidId(studentId) && (isStaff() || existing().waliUid == request.auth.uid || existing().ownerId == request.auth.uid);
+      allow list: if isStaff() || (isSignedIn() && resource.data.ownerId == request.auth.uid) || (isSignedIn() && resource.data.waliUid == request.auth.uid);
+      allow create: if isStaff() && isValidId(studentId) && isValidStr(incoming().nama, 1, 120) && incoming().ownerId == request.auth.uid;
+      allow update: if isStaff() && isValidId(studentId) && isValidStr(incoming().nama, 1, 120);
+      allow delete: if isAdmin() && isValidId(studentId);
+    }
+
+    match /teachers/{teacherId} {
+      allow read: if isSignedIn();
+      allow create: if isAdmin() && isValidId(teacherId) && isValidStr(incoming().nama, 1, 120) && incoming().ownerId == request.auth.uid;
+      allow update: if isAdmin() && isValidId(teacherId) && isValidStr(incoming().nama, 1, 120);
+      allow delete: if isAdmin() && isValidId(teacherId);
+    }
+
+    match /classes/{classId} {
+      allow read: if isSignedIn();
+      allow create, update: if isStaff() && isValidId(classId) && isValidStr(incoming().nama, 1, 40);
+      allow delete: if isAdmin() && isValidId(classId);
+    }
+
+    match /subjects/{subjectId} {
+      allow read: if isSignedIn();
+      allow create, update: if isStaff() && isValidId(subjectId) && isValidStr(incoming().nama, 1, 100);
+      allow delete: if isAdmin() && isValidId(subjectId);
+    }
+
+    match /schedules/{scheduleId} {
+      allow read: if isSignedIn();
+      allow create, update: if isStaff() && isValidId(scheduleId) && isValidStr(incoming().mapel, 1, 80);
+      allow delete: if isStaff() && isValidId(scheduleId);
+    }
+
+    // PPDB Online (authenticated applicant can create & read own; staff can manage all)
+    match /ppdb/{regId} {
+      function isValidPpdb(data) {
+        return isValidStr(data.noPendaftaran, 3, 40)
+          && isValidStr(data.namaLengkap, 2, 120)
+          && isValidStr(data.nisn, 5, 30)
+          && data.jurusanPilihan in ['IPA', 'IPS', 'Bahasa']
+          && data.status in ['menunggu', 'verifikasi', 'diterima', 'cadangan', 'ditolak']
+          && data.nilaiRataRata is number && data.nilaiRataRata >= 0 && data.nilaiRataRata <= 100;
+      }
+      allow get: if isSignedIn() && isValidId(regId) && (isStaff() || existing().ownerId == request.auth.uid);
+      allow list: if isStaff() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(regId) && incoming().ownerId == request.auth.uid && isValidPpdb(incoming());
+      allow update: if isSignedIn() && isValidId(regId) && isValidPpdb(incoming()) && (
+        isStaff() || (existing().ownerId == request.auth.uid && incoming().status == existing().status && incoming().ownerId == existing().ownerId)
+      );
+      allow delete: if isAdmin() && isValidId(regId);
+    }
+
+    // Absensi Digital (GPS / Selfie / QR)
+    match /attendance/{attId} {
+      allow get: if isSignedIn() && isValidId(attId) && (isStaff() || existing().userId == request.auth.uid);
+      allow list: if isStaff() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(attId) && incoming().userId == request.auth.uid && isValidStr(incoming().nama, 1, 120);
+      allow update: if isStaff() && isValidId(attId);
+      allow delete: if isAdmin() && isValidId(attId);
+    }
+
+    // E-Learning / LMS
+    match /materials/{materialId} {
+      allow read: if isSignedIn();
+      allow create: if isStaff() && isValidId(materialId) && isValidStr(incoming().judul, 2, 160) && incoming().ownerId == request.auth.uid;
+      allow update, delete: if isStaff() && isValidId(materialId);
+    }
+
+    match /assignments/{assignmentId} {
+      allow read: if isSignedIn();
+      allow create: if isStaff() && isValidId(assignmentId) && isValidStr(incoming().judul, 2, 160) && incoming().ownerId == request.auth.uid;
+      allow update, delete: if isStaff() && isValidId(assignmentId);
+    }
+
+    match /submissions/{subId} {
+      allow get: if isSignedIn() && isValidId(subId) && (isStaff() || existing().siswaId == request.auth.uid);
+      allow list: if isStaff() || (isSignedIn() && resource.data.siswaId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(subId) && incoming().siswaId == request.auth.uid && isValidStr(incoming().jawaban, 1, 2000);
+      allow update: if isSignedIn() && isValidId(subId) && (isStaff() || existing().siswaId == request.auth.uid);
+      allow delete: if isStaff() && isValidId(subId);
+    }
+
+    match /discussions/{msgId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(msgId) && incoming().authorId == request.auth.uid && isValidStr(incoming().pesan, 1, 1000);
+      allow delete: if isSignedIn() && isValidId(msgId) && (isStaff() || existing().authorId == request.auth.uid);
+    }
+
+    // CBT Online
+    match /exams/{examId} {
+      allow read: if isSignedIn();
+      allow create: if isStaff() && isValidId(examId) && isValidStr(incoming().judul, 2, 160) && incoming().ownerId == request.auth.uid;
+      allow update, delete: if isStaff() && isValidId(examId);
+    }
+
+    match /exam_questions/{qId} {
+      allow read: if isSignedIn();
+      allow create: if isStaff() && isValidId(qId) && isValidStr(incoming().pertanyaan, 2, 1200) && incoming().ownerId == request.auth.uid;
+      allow update, delete: if isStaff() && isValidId(qId);
+    }
+
+    match /exam_results/{resId} {
+      allow get: if isSignedIn() && isValidId(resId) && (isStaff() || existing().siswaId == request.auth.uid);
+      allow list: if isStaff() || (isSignedIn() && resource.data.siswaId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(resId) && incoming().siswaId == request.auth.uid;
+      allow update, delete: if isAdmin() && isValidId(resId);
+    }
+
+    // Nilai & Raport
+    match /grades/{gradeId} {
+      allow get: if isSignedIn() && isValidId(gradeId) && (isStaff() || existing().siswaId == request.auth.uid || existing().ownerId == request.auth.uid);
+      allow list: if isStaff() || (isSignedIn() && resource.data.siswaId == request.auth.uid) || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if isStaff() && isValidId(gradeId) && incoming().ownerId == request.auth.uid;
+      allow update, delete: if isStaff() && isValidId(gradeId);
+    }
+
+    // Perpustakaan Online Loans
+    match /library_loans/{loanId} {
+      allow get: if isSignedIn() && isValidId(loanId) && (isStaff() || existing().peminjamId == request.auth.uid);
+      allow list: if isStaff() || (isSignedIn() && resource.data.peminjamId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(loanId) && incoming().peminjamId == request.auth.uid;
+      allow update: if isStaff() && isValidId(loanId);
+      allow delete: if isAdmin() && isValidId(loanId);
+    }
+
+    // Keuangan / SPP
+    match /invoices/{invoiceId} {
+      allow get: if isSignedIn() && isValidId(invoiceId) && (isStaff() || existing().ownerId == request.auth.uid || existing().siswaId == request.auth.uid);
+      allow list: if isStaff() || (isSignedIn() && resource.data.ownerId == request.auth.uid) || (isSignedIn() && resource.data.siswaId == request.auth.uid);
+      allow create: if isStaff() && isValidId(invoiceId) && incoming().ownerId == request.auth.uid;
+      allow update: if isSignedIn() && isValidId(invoiceId) && (
+        isStaff() || (
+          (existing().ownerId == request.auth.uid || existing().siswaId == request.auth.uid)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'metode', 'kodeReferensi', 'updatedAt'])
+          && incoming().status == 'menunggu_konfirmasi'
+        )
+      );
+      allow delete: if isAdmin() && isValidId(invoiceId);
+    }
+
+    // Surat Menyurat
+    match /letters/{letterId} {
+      allow get: if isSignedIn() && isValidId(letterId) && (isStaff() || existing().ownerId == request.auth.uid);
+      allow list: if isStaff() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(letterId) && incoming().ownerId == request.auth.uid && isValidStr(incoming().perihal, 2, 200);
+      allow update: if isStaff() && isValidId(letterId);
+      allow delete: if isAdmin() && isValidId(letterId);
+    }
+
+    // Pengumuman & WA Blast
+    match /announcements/{annId} {
+      allow read: if isSignedIn();
+      allow create: if isStaff() && isValidId(annId) && incoming().ownerId == request.auth.uid && isValidStr(incoming().judul, 2, 160);
+      allow update, delete: if isStaff() && isValidId(annId);
+    }
+
+    // Ekskul Registrations
+    match /ekskul_registrations/{regId} {
+      allow get: if isSignedIn() && isValidId(regId) && (isStaff() || existing().ownerId == request.auth.uid);
+      allow list: if isStaff() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(regId) && incoming().ownerId == request.auth.uid;
+      allow delete: if isSignedIn() && isValidId(regId) && (isStaff() || existing().ownerId == request.auth.uid);
+    }
+
+    // Chat Orang Tua & Wali Kelas
+    match /parent_messages/{msgId} {
+      allow get: if isSignedIn() && isValidId(msgId) && (isStaff() || existing().senderId == request.auth.uid);
+      allow list: if isStaff() || (isSignedIn() && resource.data.senderId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(msgId) && incoming().senderId == request.auth.uid && isValidStr(incoming().isi, 1, 1000);
+      allow delete: if isAdmin() && isValidId(msgId);
+    }
+
+    // Data Alumni (form mandiri publik + moderasi admin)
+    match /alumni/{alumniId} {
+      function isValidAlumni(data) {
+        return isValidStr(data.namaLengkap, 2, 120)
+          && isValidStr(data.tahunLulus, 4, 10)
+          && data.jurusan in ['IPA', 'IPS', 'Bahasa']
+          && data.statusKegiatan in ['Kuliah', 'Bekerja', 'Wirausaha', 'Lainnya']
+          && (!('fotoUrl' in data) || (data.fotoUrl is string && data.fotoUrl.size() <= 120000));
+      }
+      allow read: if true;
+      allow create: if isValidId(alumniId) && isValidAlumni(incoming());
+      allow update: if isStaff() && isValidId(alumniId) && isValidAlumni(incoming());
+      allow delete: if isStaff() && isValidId(alumniId);
+    }
+
+    // Pengumuman Nilai per Mapel (dapat diakses siswa via NISN tanpa membuka PII)
+    match /grade_announcements/{gradeId} {
+      allow read: if true;
+      allow create, update: if isStaff() && isValidId(gradeId) && isValidStr(incoming().siswaNama, 1, 120) && isValidStr(incoming().mapel, 1, 80);
+      allow delete: if isStaff() && isValidId(gradeId);
+    }
+
+    // Pengaturan Website, Profil Kepala Sekolah, Visi Misi, Struktur, Denah & Menu Dashboard
+    match /site_settings/{settingId} {
+      allow read: if true;
+      allow create, update: if (isAdmin() || userRole() in ['ADMIN', 'KEPALA_SEKOLAH'])
+        && isValidId(settingId)
+        && (!('schoolLogoUrl' in incoming()) || (incoming().schoolLogoUrl is string && incoming().schoolLogoUrl.size() <= 145000))
+        && (!('heroBgUrl' in incoming()) || (incoming().heroBgUrl is string && incoming().heroBgUrl.size() <= 190000))
+        && (!('principalPhotoUrl' in incoming()) || (incoming().principalPhotoUrl is string && incoming().principalPhotoUrl.size() <= 160000))
+        && (!('denahImageUrl' in incoming()) || (incoming().denahImageUrl is string && incoming().denahImageUrl.size() <= 190000));
+      allow delete: if isAdmin() && isValidId(settingId);
+    }
+
+    // Direktori Publik Guru & Tenaga Pendidik (TU) tanpa PII email/telepon
+    match /staff_public/{staffId} {
+      allow read: if true;
+      allow create, update: if isStaff()
+        && isValidId(staffId)
+        && isValidStr(incoming().nama, 1, 120)
+        && (!('fotoUrl' in incoming()) || (incoming().fotoUrl is string && incoming().fotoUrl.size() <= 130000));
+      allow delete: if isStaff() && isValidId(staffId);
+    }
+
+    // Kotak Saran ke Sekolah (publik dapat mengirim; hanya Admin/Staf dapat membaca & mengelola)
+    match /feedback/{feedbackId} {
+      function isValidFeedback(data) {
+        return isValidStr(data.namaPengirim, 2, 120)
+          && data.peranPengirim in ['Siswa', 'Orang Tua', 'Alumni', 'Umum']
+          && data.kategori in ['Akademik', 'Fasilitas', 'Pelayanan TU', 'Kegiatan', 'Lainnya']
+          && isValidStr(data.subjek, 2, 160)
+          && isValidStr(data.pesan, 5, 1500)
+          && data.status in ['baru', 'dibaca', 'ditindaklanjuti'];
+      }
+      allow read: if isStaff();
+      allow create: if isValidId(feedbackId) && isValidFeedback(incoming()) && incoming().status == 'baru';
+      allow update: if isStaff() && isValidId(feedbackId) && isValidFeedback(incoming());
+      allow delete: if isStaff() && isValidId(feedbackId);
+    }
+  }
+}

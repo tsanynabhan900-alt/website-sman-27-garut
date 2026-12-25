@@ -1,0 +1,11 @@
+{
+  "name": "WEBSITE SMAN 27 GARUT",
+  "description": "Portal Resmi \u0026 Sistem Informasi Akademik Terpadu SMAN 27 Garut, Cibalong, Kabupaten Garut, Jawa Barat. PPDB Online, Absensi GPS, E-Learning LMS, CBT Online, Nilai \u0026 Raport, SPP QRIS, dan Portal Orang Tua.",
+  "requestFramePermissions": [
+    "camera",
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

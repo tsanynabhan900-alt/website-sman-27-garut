@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#0B1F3A"/>
+  <path d="M256 76L408 136V252C408 352 339 422 256 446C173 422 104 352 104 252V136L256 76Z" fill="#0F2B50" stroke="#C8A045" stroke-width="18" stroke-linejoin="round"/>
+  <path d="M256 124L364 166V248C364 322 315 378 256 398C197 378 148 322 148 248V166L256 124Z" fill="#0B1F3A" stroke="#DFBA62" stroke-width="6" stroke-opacity="0.6"/>
+  <path d="M188 228L256 196L324 228L256 260L188 228Z" fill="#DFBA62"/>
+  <path d="M214 246V282C214 282 232 296 256 296C280 296 298 282 298 282V246" stroke="#DFBA62" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="256" y="346" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, -apple-system, sans-serif" font-weight="800" font-size="48" letter-spacing="2">27</text>
+</svg>
